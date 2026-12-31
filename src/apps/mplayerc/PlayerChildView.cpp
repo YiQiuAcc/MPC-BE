@@ -674,6 +674,13 @@ void CChildView::OnPaint()
 					::DeleteObject(hRgn);
 				}
 				DrawLyrics(memDC);
+				// A preceding system WM_ERASEBKGND may have left the cover rect excluded from
+				// the paint DC clip; reset it so the blit covers the whole client area.
+				HRGN hPaintRgn = ::CreateRectRgnIndirect(&rc);
+				if (hPaintRgn) {
+					::SelectClipRgn(dc.GetSafeHdc(), hPaintRgn);
+					::DeleteObject(hPaintRgn);
+				}
 				dc.BitBlt(0, 0, rc.Width(), rc.Height(), &memDC, 0, 0, SRCCOPY);
 				memDC.SelectObject(pOldBitmap);
 			}
