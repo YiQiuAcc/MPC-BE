@@ -270,7 +270,7 @@ bool CChildView::LoadLyrics(const CStringW& path)
 		UpdateLyricsTime(m_pMainFrame->GetPos() / 10000);
 	}
 	if (m_hWnd && m_pMainFrame->m_bAudioOnly) {
-		Invalidate(TRUE);
+		Invalidate(FALSE);
 	}
 	return true;
 }
@@ -316,7 +316,7 @@ void CChildView::UpdateLyricsTime(int64_t timeMs)
 		StopLyricAnimation();
 	}
 	if (m_hWnd && m_pMainFrame->m_bAudioOnly) {
-		Invalidate(TRUE);
+		Invalidate(FALSE);
 	}
 }
 
@@ -345,7 +345,7 @@ void CChildView::OnTimer(UINT_PTR nIDEvent)
 			StopLyricAnimation();
 		}
 		if (m_hWnd && m_pMainFrame->m_bAudioOnly) {
-			Invalidate(TRUE);
+			Invalidate(FALSE);
 		}
 		return;
 	}
@@ -649,6 +649,30 @@ void CChildView::OnPaint()
 
 	if (!m_pMainFrame->m_bDesktopCompositionEnabled) {
 		m_pMainFrame->RepaintVideo();
+	}
+
+	if (m_pMainFrame->m_bAudioOnly && !m_lyrics.IsEmpty()) {
+		// Render background and lyrics into an offscreen bitmap and blit once, avoiding flicker
+		// while the lyric animation repaints on every timer tick.
+		CRect rc;
+		GetClientRect(rc);
+		if (!rc.IsRectEmpty()) {
+			if (!m_lyricBackBuffer.m_hObject || m_lyricBackBufferSize != rc.Size()) {
+				m_lyricBackBuffer.DeleteObject();
+				m_lyricBackBuffer.CreateCompatibleBitmap(&dc, rc.Width(), rc.Height());
+				m_lyricBackBufferSize = rc.Size();
+			}
+			if (m_lyricBackBuffer.m_hObject) {
+				CDC memDC;
+				memDC.CreateCompatibleDC(&dc);
+				CBitmap* pOldBitmap = memDC.SelectObject(&m_lyricBackBuffer);
+				OnEraseBkgnd(&memDC);
+				DrawLyrics(memDC);
+				dc.BitBlt(0, 0, rc.Width(), rc.Height(), &memDC, 0, 0, SRCCOPY);
+				memDC.SelectObject(pOldBitmap);
+			}
+		}
+		return;
 	}
 
 	if (!m_lyrics.IsEmpty()) {

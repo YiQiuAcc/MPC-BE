@@ -44,6 +44,8 @@ class CChildView : public CWnd
 	int m_nLyricAnimFrom = -1;
 	ULONGLONG m_lyricAnimStart = 0;
 	CStringW m_strLyricsPath;
+	CBitmap m_lyricBackBuffer;
+	CSize m_lyricBackBufferSize;
 
 	void DrawLyrics(CDC& dc);
 	void StartLyricAnimation(int fromIndex);
