@@ -41,6 +41,18 @@ void EnsureGdiplusStarted()
 	}
 }
 
+constexpr UINT_PTR kLyricAnimTimerId = 0x4C59;
+constexpr UINT kLyricAnimIntervalMs = 15;
+constexpr ULONGLONG kLyricAnimDurationMs = 280;
+
+struct LyricLayoutItem {
+	int index;
+	int top;
+	int height;
+	int fontSize;
+	bool current;
+};
+
 } // namespace
 
 // CChildView
@@ -240,6 +252,8 @@ bool CChildView::LoadLyrics(const CStringW& path)
 {
 	const bool hadLyrics = !m_lyrics.IsEmpty();
 
+	StopLyricAnimation();
+
 	if (!m_lyrics.LoadFile(path)) {
 		m_lyrics.Clear();
 		m_strLyricsPath.Empty();
@@ -275,6 +289,7 @@ bool CChildView::LoadLyricsForMedia(const CStringW& mediaPath)
 
 void CChildView::ClearLyrics()
 {
+	StopLyricAnimation();
 	if (m_lyrics.IsEmpty() && m_nLyricIndex == -1) {
 		return;
 	}
@@ -292,10 +307,49 @@ void CChildView::UpdateLyricsTime(int64_t timeMs)
 	if (newIndex == m_nLyricIndex) {
 		return;
 	}
+	const int oldIndex = m_nLyricIndex;
 	m_nLyricIndex = newIndex;
+	if (oldIndex >= 0 && newIndex >= 0 && std::abs(newIndex - oldIndex) == 1
+			&& m_hWnd && m_pMainFrame->m_bAudioOnly) {
+		StartLyricAnimation(oldIndex);
+	} else {
+		StopLyricAnimation();
+	}
 	if (m_hWnd && m_pMainFrame->m_bAudioOnly) {
 		Invalidate(TRUE);
 	}
+}
+
+void CChildView::StartLyricAnimation(int fromIndex)
+{
+	m_nLyricAnimFrom = fromIndex;
+	m_lyricAnimStart = ::GetTickCount64();
+	SetTimer(kLyricAnimTimerId, kLyricAnimIntervalMs, nullptr);
+}
+
+void CChildView::StopLyricAnimation()
+{
+	if (m_nLyricAnimFrom < 0) {
+		return;
+	}
+	m_nLyricAnimFrom = -1;
+	if (m_hWnd) {
+		KillTimer(kLyricAnimTimerId);
+	}
+}
+
+void CChildView::OnTimer(UINT_PTR nIDEvent)
+{
+	if (nIDEvent == kLyricAnimTimerId) {
+		if (m_nLyricAnimFrom < 0 || (::GetTickCount64() - m_lyricAnimStart) >= kLyricAnimDurationMs) {
+			StopLyricAnimation();
+		}
+		if (m_hWnd && m_pMainFrame->m_bAudioOnly) {
+			Invalidate(TRUE);
+		}
+		return;
+	}
+	__super::OnTimer(nIDEvent);
 }
 
 void CChildView::DrawLyrics(CDC& dc)
@@ -352,41 +406,92 @@ void CChildView::DrawLyrics(CDC& dc)
 		}
 		return size;
 	};
-	const int curSize = fitFontSize(curLine->text, S(32), S(14), Gdiplus::FontStyleBold);
 
 	const int nSize = S(20);
 	const int gap = S(6);
 	const int bottomMargin = S(28);
-	const int curH = (int)(curSize * 1.35f);
 	const int nH = (int)(nSize * 1.5f);
-	const int room = h - bottomMargin - curH;
-	int maxNeighbors = 0;
-	if (room > 0) {
-		maxNeighbors = std::min(2, room / (2 * (nH + gap)));
+
+	auto buildLayout = [&](int index, std::vector<LyricLayoutItem>& items) {
+		items.clear();
+		const LyricLine* line = m_lyrics.GetLine(index);
+		if (!line || line->text.IsEmpty()) {
+			return;
+		}
+		const int curSize = fitFontSize(line->text, S(32), S(14), Gdiplus::FontStyleBold);
+		const int curH = (int)(curSize * 1.35f);
+		const int room = h - bottomMargin - curH;
+		int maxNeighbors = 0;
+		if (room > 0) {
+			maxNeighbors = std::min(2, room / (2 * (nH + gap)));
+		}
+
+		const int total = (int)m_lyrics.GetLines().size();
+		std::vector<int> above, below;
+		for (int i = index - 1; i >= 0 && (int)above.size() < maxNeighbors; --i) {
+			const LyricLine* l = m_lyrics.GetLine(i);
+			if (l && !l->text.IsEmpty()) {
+				above.push_back(i);
+			}
+		}
+		for (int i = index + 1; i < total && (int)below.size() < maxNeighbors; ++i) {
+			const LyricLine* l = m_lyrics.GetLine(i);
+			if (l && !l->text.IsEmpty()) {
+				below.push_back(i);
+			}
+		}
+
+		const int totalH = (int)above.size() * (nH + gap) + curH + (int)below.size() * (nH + gap);
+		int top = h - bottomMargin - totalH;
+		if (top < S(4)) {
+			top = S(4);
+		}
+
+		int y = top;
+		for (int i = (int)above.size() - 1; i >= 0; --i) {
+			const int idx = above[(size_t)i];
+			const LyricLine* l = m_lyrics.GetLine(idx);
+			const int size = fitFontSize(l->text, nSize, S(14), Gdiplus::FontStyleRegular);
+			items.push_back({ idx, y, nH, size, false });
+			y += nH + gap;
+		}
+		items.push_back({ index, y, curH, curSize, true });
+		y += curH;
+		for (const int idx : below) {
+			y += gap;
+			const LyricLine* l = m_lyrics.GetLine(idx);
+			const int size = fitFontSize(l->text, nSize, S(14), Gdiplus::FontStyleRegular);
+			items.push_back({ idx, y, nH, size, false });
+			y += nH;
+		}
+	};
+
+	std::vector<LyricLayoutItem> curLayout, prevLayout;
+	buildLayout(m_nLyricIndex, curLayout);
+	if (curLayout.empty()) {
+		return;
 	}
 
-	const int total = (int)m_lyrics.GetLines().size();
-	std::vector<int> above, below;
-	for (int i = m_nLyricIndex - 1; i >= 0 && (int)above.size() < maxNeighbors; --i) {
-		const LyricLine* l = m_lyrics.GetLine(i);
-		if (l && !l->text.IsEmpty()) {
-			above.push_back(i);
+	bool animating = false;
+	float progress = 1.0f;
+	if (m_nLyricAnimFrom >= 0) {
+		const ULONGLONG elapsed = ::GetTickCount64() - m_lyricAnimStart;
+		if (elapsed < kLyricAnimDurationMs) {
+			const float t = (float)elapsed / (float)kLyricAnimDurationMs;
+			const float inv = 1.0f - t;
+			progress = 1.0f - inv * inv * inv;
+			buildLayout(m_nLyricAnimFrom, prevLayout);
+			animating = !prevLayout.empty();
+		} else {
+			StopLyricAnimation();
 		}
 	}
-	for (int i = m_nLyricIndex + 1; i < total && (int)below.size() < maxNeighbors; ++i) {
-		const LyricLine* l = m_lyrics.GetLine(i);
-		if (l && !l->text.IsEmpty()) {
-			below.push_back(i);
-		}
-	}
 
-	const int totalH = (int)above.size() * (nH + gap) + curH + (int)below.size() * (nH + gap);
-	int top = h - bottomMargin - totalH;
-	if (top < S(4)) {
-		top = S(4);
+	int blockTop = curLayout.front().top;
+	if (animating) {
+		blockTop = std::min(blockTop, prevLayout.front().top);
 	}
-
-	const int bandTop = std::max(0, top - S(40));
+	const int bandTop = std::max(0, blockTop - S(40));
 	if (h > bandTop) {
 		Gdiplus::LinearGradientBrush grad(
 			Gdiplus::Point(0, bandTop), Gdiplus::Point(0, h),
@@ -423,22 +528,102 @@ void CChildView::DrawLyrics(CDC& dc)
 		g.DrawString(text.GetString(), text.GetLength(), &font, rect, &fmt, &brush);
 	};
 
-	int y = top;
-	for (int i = (int)above.size() - 1; i >= 0; --i) {
-		const LyricLine* l = m_lyrics.GetLine(above[(size_t)i]);
-		const int size = fitFontSize(l->text, nSize, S(14), Gdiplus::FontStyleRegular);
-		drawText(l->text, size, Gdiplus::FontStyleRegular, y, nH, neighborColor, neighborOutline);
-		y += nH + gap;
+	if (!animating) {
+		for (const auto& item : curLayout) {
+			const LyricLine* l = m_lyrics.GetLine(item.index);
+			if (!l) {
+				continue;
+			}
+			drawText(l->text, item.fontSize, item.current ? Gdiplus::FontStyleBold : Gdiplus::FontStyleRegular,
+				item.top, item.height,
+				item.current ? currentColor : neighborColor,
+				item.current ? currentOutline : neighborOutline);
+		}
+		return;
 	}
-	const int curTop = y;
-	drawText(curLine->text, curSize, Gdiplus::FontStyleBold, curTop, curH, currentColor, currentOutline);
-	y += curH;
-	for (const int idx : below) {
-		y += gap;
-		const LyricLine* l = m_lyrics.GetLine(idx);
-		const int size = fitFontSize(l->text, nSize, S(14), Gdiplus::FontStyleRegular);
-		drawText(l->text, size, Gdiplus::FontStyleRegular, y, nH, neighborColor, neighborOutline);
-		y += nH;
+
+	auto lerpF = [](float a, float b, float t) { return a + (b - a) * t; };
+	auto blendColor = [](const Gdiplus::Color& a, const Gdiplus::Color& b, float t, float fade) {
+		auto lerpByte = [t](BYTE x, BYTE y) {
+			return (BYTE)std::lround(x + ((int)y - (int)x) * t);
+		};
+		return Gdiplus::Color(
+			(BYTE)std::lround(lerpByte(a.GetA(), b.GetA()) * fade),
+			lerpByte(a.GetR(), b.GetR()),
+			lerpByte(a.GetG(), b.GetG()),
+			lerpByte(a.GetB(), b.GetB()));
+	};
+
+	struct BlendItem {
+		int index;
+		float top;
+		int height;
+		int fontSize;
+		bool bold;
+		Gdiplus::Color color;
+		Gdiplus::Color outline;
+	};
+	std::vector<BlendItem> items;
+	const float step = (float)(nH + gap);
+	const float dir = (m_nLyricIndex > m_nLyricAnimFrom) ? 1.0f : -1.0f;
+
+	auto pushLeaving = [&](const LyricLayoutItem& p) {
+		const float curW = p.current ? 1.0f : 0.0f;
+		const float fade = 1.0f - progress;
+		items.push_back({ p.index, (float)p.top - dir * progress * step, p.height, p.fontSize, p.current,
+			blendColor(neighborColor, currentColor, curW, fade),
+			blendColor(neighborOutline, currentOutline, curW, fade) });
+	};
+	auto pushEntering = [&](const LyricLayoutItem& c) {
+		const float curW = c.current ? 1.0f : 0.0f;
+		const float fade = progress;
+		items.push_back({ c.index, (float)c.top + dir * (1.0f - progress) * step, c.height, c.fontSize, c.current,
+			blendColor(neighborColor, currentColor, curW, fade),
+			blendColor(neighborOutline, currentOutline, curW, fade) });
+	};
+
+	size_t i = 0, j = 0;
+	while (i < prevLayout.size() && j < curLayout.size()) {
+		const auto& p = prevLayout[i];
+		const auto& c = curLayout[j];
+		if (p.index < c.index) {
+			pushLeaving(p);
+			++i;
+		} else if (p.index > c.index) {
+			pushEntering(c);
+			++j;
+		} else {
+			const float curWP = p.current ? 1.0f : 0.0f;
+			const float curWC = c.current ? 1.0f : 0.0f;
+			const float curW = lerpF(curWP, curWC, progress);
+			items.push_back({ p.index,
+				lerpF((float)p.top, (float)c.top, progress),
+				(int)std::lround(lerpF((float)p.height, (float)c.height, progress)),
+				(int)std::lround(lerpF((float)p.fontSize, (float)c.fontSize, progress)),
+				curW >= 0.5f,
+				blendColor(neighborColor, currentColor, curW, 1.0f),
+				blendColor(neighborOutline, currentOutline, curW, 1.0f) });
+			++i;
+			++j;
+		}
+	}
+	while (i < prevLayout.size()) {
+		pushLeaving(prevLayout[i++]);
+	}
+	while (j < curLayout.size()) {
+		pushEntering(curLayout[j++]);
+	}
+
+	std::sort(items.begin(), items.end(), [](const BlendItem& a, const BlendItem& b) {
+		return a.top < b.top;
+	});
+	for (const auto& item : items) {
+		const LyricLine* l = m_lyrics.GetLine(item.index);
+		if (!l) {
+			continue;
+		}
+		drawText(l->text, item.fontSize, item.bold ? Gdiplus::FontStyleBold : Gdiplus::FontStyleRegular,
+			(int)std::lround(item.top), item.height, item.color, item.outline);
 	}
 }
 
@@ -453,6 +638,7 @@ BEGIN_MESSAGE_MAP(CChildView, CWnd)
 	ON_WM_NCLBUTTONDOWN()
 	ON_WM_CREATE()
 	ON_WM_MOUSELEAVE()
+	ON_WM_TIMER()
 END_MESSAGE_MAP()
 
 // CChildView message handlers

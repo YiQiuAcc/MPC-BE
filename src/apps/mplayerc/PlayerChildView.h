@@ -41,9 +41,13 @@ class CChildView : public CWnd
 
 	CAudioLyrics m_lyrics;
 	int m_nLyricIndex = -1;
+	int m_nLyricAnimFrom = -1;
+	ULONGLONG m_lyricAnimStart = 0;
 	CStringW m_strLyricsPath;
 
 	void DrawLyrics(CDC& dc);
+	void StartLyricAnimation(int fromIndex);
+	void StopLyricAnimation();
 
 public:
 	CChildView(CMainFrame* pMainFrame);
@@ -51,6 +55,7 @@ public:
 
 	afx_msg int OnCreate(LPCREATESTRUCT lpCreateStruct);
 	afx_msg void OnMouseLeave();
+	afx_msg void OnTimer(UINT_PTR nIDEvent);
 
 	DECLARE_DYNAMIC(CChildView)
 
