@@ -667,6 +667,12 @@ void CChildView::OnPaint()
 				memDC.CreateCompatibleDC(&dc);
 				CBitmap* pOldBitmap = memDC.SelectObject(&m_lyricBackBuffer);
 				OnEraseBkgnd(&memDC);
+				// OnEraseBkgnd excludes the cover rect from the clip while drawing the cover.
+				HRGN hRgn = ::CreateRectRgnIndirect(&rc);
+				if (hRgn) {
+					::SelectClipRgn(memDC.GetSafeHdc(), hRgn);
+					::DeleteObject(hRgn);
+				}
 				DrawLyrics(memDC);
 				dc.BitBlt(0, 0, rc.Width(), rc.Height(), &memDC, 0, 0, SRCCOPY);
 				memDC.SelectObject(pOldBitmap);
