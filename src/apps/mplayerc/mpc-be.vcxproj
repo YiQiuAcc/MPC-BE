@@ -89,6 +89,7 @@
     <ClCompile Include="AboutDlg.cpp" />
     <ClCompile Include="AddCommandDlg.cpp" />
     <ClCompile Include="AppSettings.cpp" />
+    <ClCompile Include="AudioLyrics.cpp" />
     <ClCompile Include="AuthDlg.cpp" />
     <ClCompile Include="BaseGraph.cpp" />
     <ClCompile Include="CmdLineHelpDlg.cpp" />
@@ -225,6 +226,7 @@
     <ClInclude Include="AboutDlg.h" />
     <ClInclude Include="AddCommandDlg.h" />
     <ClInclude Include="AppSettings.h" />
+    <ClInclude Include="AudioLyrics.h" />
     <ClInclude Include="AuthDlg.h" />
     <ClInclude Include="BaseGraph.h" />
     <ClInclude Include="CmdLineHelpDlg.h" />

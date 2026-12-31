@@ -21,6 +21,8 @@
 
 #pragma once
 
+#include "AudioLyrics.h"
+
 class CMainFrame;
 
 class CChildView : public CWnd
@@ -36,6 +38,12 @@ class CChildView : public CWnd
 	CPoint m_lastMousePoint{ -1, -1 };
 
 	CMainFrame* m_pMainFrame = nullptr;
+
+	CAudioLyrics m_lyrics;
+	int m_nLyricIndex = -1;
+	CStringW m_strLyricsPath;
+
+	void DrawLyrics(CDC& dc);
 
 public:
 	CChildView(CMainFrame* pMainFrame);
@@ -59,6 +67,12 @@ public:
 	CSize GetLogoSize() const;
 
 	void ClearResizedImage();
+
+	bool LoadLyrics(const CStringW& path);
+	bool LoadLyricsForMedia(const CStringW& mediaPath);
+	void ClearLyrics();
+	void UpdateLyricsTime(int64_t timeMs);
+	bool HasLyrics() const { return !m_lyrics.IsEmpty(); }
 
 protected:
 	virtual BOOL PreCreateWindow(CREATESTRUCT& cs);

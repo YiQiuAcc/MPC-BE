@@ -20,10 +20,28 @@
  */
 
 #include "stdafx.h"
+#include <gdiplus.h>
+#include <shlwapi.h>
 #include "MainFrm.h"
 #include "WicUtils.h"
 #include "DSUtil/FileHandle.h"
 #include "PlayerChildView.h"
+
+#pragma comment(lib, "gdiplus.lib")
+
+namespace {
+
+void EnsureGdiplusStarted()
+{
+	static bool started = false;
+	if (!started) {
+		Gdiplus::GdiplusStartupInput input;
+		ULONG_PTR token = 0;
+		started = (Gdiplus::GdiplusStartup(&token, &input, nullptr) == Gdiplus::Ok);
+	}
+}
+
+} // namespace
 
 // CChildView
 
@@ -218,6 +236,212 @@ void CChildView::ClearResizedImage()
 	m_pBitmapResized.Release();
 }
 
+bool CChildView::LoadLyrics(const CStringW& path)
+{
+	const bool hadLyrics = !m_lyrics.IsEmpty();
+
+	if (!m_lyrics.LoadFile(path)) {
+		m_lyrics.Clear();
+		m_strLyricsPath.Empty();
+		m_nLyricIndex = -1;
+		if (hadLyrics && m_hWnd && m_pMainFrame->m_bAudioOnly) {
+			Invalidate(TRUE);
+		}
+		return false;
+	}
+
+	m_strLyricsPath = path;
+	m_nLyricIndex = -1;
+	if (m_pMainFrame) {
+		UpdateLyricsTime(m_pMainFrame->GetPos() / 10000);
+	}
+	if (m_hWnd && m_pMainFrame->m_bAudioOnly) {
+		Invalidate(TRUE);
+	}
+	return true;
+}
+
+bool CChildView::LoadLyricsForMedia(const CStringW& mediaPath)
+{
+	if (!mediaPath.IsEmpty() && !::PathIsURLW(mediaPath)) {
+		const CStringW lrcPath = GetRemoveFileExt(mediaPath) + L".lrc";
+		if (::PathFileExistsW(lrcPath)) {
+			return LoadLyrics(lrcPath);
+		}
+	}
+	ClearLyrics();
+	return false;
+}
+
+void CChildView::ClearLyrics()
+{
+	if (m_lyrics.IsEmpty() && m_nLyricIndex == -1) {
+		return;
+	}
+	m_lyrics.Clear();
+	m_strLyricsPath.Empty();
+	m_nLyricIndex = -1;
+	if (m_hWnd && m_pMainFrame->m_bAudioOnly) {
+		Invalidate(TRUE);
+	}
+}
+
+void CChildView::UpdateLyricsTime(int64_t timeMs)
+{
+	const int newIndex = m_lyrics.FindLine(timeMs);
+	if (newIndex == m_nLyricIndex) {
+		return;
+	}
+	m_nLyricIndex = newIndex;
+	if (m_hWnd && m_pMainFrame->m_bAudioOnly) {
+		Invalidate(TRUE);
+	}
+}
+
+void CChildView::DrawLyrics(CDC& dc)
+{
+	if (!m_pMainFrame->m_bAudioOnly || m_pMainFrame->m_eMediaLoadState != MLS_LOADED) {
+		return;
+	}
+	const LyricLine* curLine = m_lyrics.GetLine(m_nLyricIndex);
+	if (!curLine || curLine->text.IsEmpty()) {
+		return;
+	}
+
+	CRect rc;
+	GetClientRect(rc);
+	const int w = rc.Width();
+	const int h = rc.Height();
+	if (w <= 0 || h <= 0) {
+		return;
+	}
+
+	UINT dpi = ::GetDpiForWindow(m_hWnd);
+	if (dpi == 0) {
+		dpi = 96;
+	}
+	auto S = [dpi](int v) { return MulDiv(v, (int)dpi, 96); };
+
+	if (w < S(80) || h < S(60)) {
+		return;
+	}
+
+	EnsureGdiplusStarted();
+
+	Gdiplus::Graphics g(dc.m_hDC);
+	g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAlias);
+
+	Gdiplus::FontFamily familyCJK(L"Microsoft YaHei UI");
+	Gdiplus::FontFamily familyFallback(L"Segoe UI");
+	Gdiplus::FontFamily* pFamily = (familyCJK.GetLastStatus() == Gdiplus::Ok) ? &familyCJK : &familyFallback;
+	if (pFamily->GetLastStatus() != Gdiplus::Ok) {
+		return;
+	}
+
+	const int maxTextWidth = w - S(48);
+	auto fitFontSize = [&](const CStringW& text, int startSize, int minSize, Gdiplus::FontStyle style) {
+		int size = startSize;
+		while (size > minSize) {
+			Gdiplus::Font font(pFamily, (Gdiplus::REAL)size, style, Gdiplus::UnitPixel);
+			Gdiplus::RectF bounds;
+			g.MeasureString(text.GetString(), text.GetLength(), &font, Gdiplus::PointF(0, 0), &bounds);
+			if (bounds.Width <= maxTextWidth) {
+				break;
+			}
+			size -= S(2);
+		}
+		return size;
+	};
+	const int curSize = fitFontSize(curLine->text, S(32), S(14), Gdiplus::FontStyleBold);
+
+	const int nSize = S(20);
+	const int gap = S(6);
+	const int bottomMargin = S(28);
+	const int curH = (int)(curSize * 1.35f);
+	const int nH = (int)(nSize * 1.5f);
+	const int room = h - bottomMargin - curH;
+	int maxNeighbors = 0;
+	if (room > 0) {
+		maxNeighbors = std::min(2, room / (2 * (nH + gap)));
+	}
+
+	const int total = (int)m_lyrics.GetLines().size();
+	std::vector<int> above, below;
+	for (int i = m_nLyricIndex - 1; i >= 0 && (int)above.size() < maxNeighbors; --i) {
+		const LyricLine* l = m_lyrics.GetLine(i);
+		if (l && !l->text.IsEmpty()) {
+			above.push_back(i);
+		}
+	}
+	for (int i = m_nLyricIndex + 1; i < total && (int)below.size() < maxNeighbors; ++i) {
+		const LyricLine* l = m_lyrics.GetLine(i);
+		if (l && !l->text.IsEmpty()) {
+			below.push_back(i);
+		}
+	}
+
+	const int totalH = (int)above.size() * (nH + gap) + curH + (int)below.size() * (nH + gap);
+	int top = h - bottomMargin - totalH;
+	if (top < S(4)) {
+		top = S(4);
+	}
+
+	const int bandTop = std::max(0, top - S(40));
+	if (h > bandTop) {
+		Gdiplus::LinearGradientBrush grad(
+			Gdiplus::Point(0, bandTop), Gdiplus::Point(0, h),
+			Gdiplus::Color(0, 0, 0, 0), Gdiplus::Color(170, 0, 0, 0));
+		g.FillRectangle(&grad, 0, bandTop, w, h - bandTop);
+	}
+
+	Gdiplus::StringFormat fmt(Gdiplus::StringFormatFlagsNoWrap | Gdiplus::StringFormatFlagsNoClip);
+	fmt.SetAlignment(Gdiplus::StringAlignmentCenter);
+	fmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+	fmt.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
+
+	const int outline = std::max(1, S(2));
+	const Gdiplus::Color currentColor(255, 255, 255, 255);
+	const Gdiplus::Color currentOutline(220, 0, 0, 0);
+	const Gdiplus::Color neighborColor(180, 225, 225, 225);
+	const Gdiplus::Color neighborOutline(140, 0, 0, 0);
+
+	auto drawText = [&](const CStringW& text, int pxSize, Gdiplus::FontStyle style, int lineTop, int lineH,
+			const Gdiplus::Color& color, const Gdiplus::Color& outlineColor) {
+		Gdiplus::Font font(pFamily, (Gdiplus::REAL)pxSize, style, Gdiplus::UnitPixel);
+		const Gdiplus::RectF rect((Gdiplus::REAL)S(12), (Gdiplus::REAL)lineTop, (Gdiplus::REAL)std::max(1, w - S(24)), (Gdiplus::REAL)lineH);
+		Gdiplus::SolidBrush outlineBrush(outlineColor);
+		static const int offsets[8][2] = {
+			{ -1, -1 }, { 0, -1 }, { 1, -1 }, { -1, 0 }, { 1, 0 }, { -1, 1 }, { 0, 1 }, { 1, 1 }
+		};
+		for (const auto& o : offsets) {
+			Gdiplus::RectF r = rect;
+			r.X += (Gdiplus::REAL)(o[0] * outline);
+			r.Y += (Gdiplus::REAL)(o[1] * outline);
+			g.DrawString(text.GetString(), text.GetLength(), &font, r, &fmt, &outlineBrush);
+		}
+		Gdiplus::SolidBrush brush(color);
+		g.DrawString(text.GetString(), text.GetLength(), &font, rect, &fmt, &brush);
+	};
+
+	int y = top;
+	for (int i = (int)above.size() - 1; i >= 0; --i) {
+		const LyricLine* l = m_lyrics.GetLine(above[(size_t)i]);
+		const int size = fitFontSize(l->text, nSize, S(14), Gdiplus::FontStyleRegular);
+		drawText(l->text, size, Gdiplus::FontStyleRegular, y, nH, neighborColor, neighborOutline);
+		y += nH + gap;
+	}
+	const int curTop = y;
+	drawText(curLine->text, curSize, Gdiplus::FontStyleBold, curTop, curH, currentColor, currentOutline);
+	y += curH;
+	for (const int idx : below) {
+		y += gap;
+		const LyricLine* l = m_lyrics.GetLine(idx);
+		const int size = fitFontSize(l->text, nSize, S(14), Gdiplus::FontStyleRegular);
+		drawText(l->text, size, Gdiplus::FontStyleRegular, y, nH, neighborColor, neighborOutline);
+		y += nH;
+	}
+}
+
 IMPLEMENT_DYNAMIC(CChildView, CWnd)
 
 BEGIN_MESSAGE_MAP(CChildView, CWnd)
@@ -240,6 +464,19 @@ void CChildView::OnPaint()
 	if (!m_pMainFrame->m_bDesktopCompositionEnabled) {
 		m_pMainFrame->RepaintVideo();
 	}
+
+	if (!m_lyrics.IsEmpty()) {
+		// OnEraseBkgnd excludes the cover rect from the paint DC clip while drawing the cover.
+		CRect rc;
+		GetClientRect(rc);
+		HRGN hRgn = ::CreateRectRgnIndirect(&rc);
+		if (hRgn) {
+			::SelectClipRgn(dc.GetSafeHdc(), hRgn);
+			::DeleteObject(hRgn);
+		}
+	}
+
+	DrawLyrics(dc);
 }
 
 BOOL CChildView::OnEraseBkgnd(CDC* pDC)

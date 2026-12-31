@@ -2621,6 +2621,10 @@ void CMainFrame::OnTimer(UINT_PTR nIDEvent)
 						break;
 				}
 
+				if (m_bAudioOnly && m_wndView.HasLyrics()) {
+					m_wndView.UpdateLyricsTime(rtNow / 10000);
+				}
+
 				const GUID timeFormat = GetTimeFormat();
 				g_bNoDuration = ((timeFormat == TIME_FORMAT_MEDIA_TIME ) && rtDur < UNITS/2) || rtDur <= 0;
 				m_wndSeekBar.Enable(!g_bNoDuration);
@@ -4662,6 +4666,10 @@ void CMainFrame::OnFilePostOpenMedia(std::unique_ptr<OpenMediaData>& pOMD)
 			r.bottom = r.top;
 			MoveWindow(&r);
 		}
+
+		m_wndView.LoadLyricsForMedia(m_PlaybackInfo.RenderedPath);
+	} else {
+		m_wndView.ClearLyrics();
 	}
 
 	if (!(m_bAudioOnly && IsSomethingLoaded() && s.nAudioWindowMode == 2)) {
@@ -6081,6 +6089,20 @@ void CMainFrame::DropFiles(std::list<CString>& slFiles)
 		return;
 	}
 
+	if (m_bAudioOnly && m_eMediaLoadState == MLS_LOADED) {
+		const bool allLrc = std::all_of(slFiles.cbegin(), slFiles.cend(), [](const CString& fname) {
+			return GetFileExt(fname).CompareNoCase(L".lrc") == 0;
+		});
+		if (allLrc) {
+			for (const auto& fname : slFiles) {
+				if (m_wndView.LoadLyrics(fname)) {
+					break;
+				}
+			}
+			return;
+		}
+	}
+
 	bool bIsValidSubExtAll = true;
 
 	for (const auto& fname : slFiles) {
@@ -6891,6 +6913,26 @@ void CMainFrame::OnFileLoadSubtitle()
 	if (!CanShowDialog()) {
 		return;
 	}
+	if (m_bAudioOnly) {
+		if (m_eMediaLoadState != MLS_LOADED) {
+			return;
+		}
+
+		CStringW filter = L"Lyrics (*.lrc)|*.lrc||";
+		COpenFileDialog fd(nullptr, GetCurFileName(),
+						OFN_EXPLORER | OFN_ENABLESIZING | OFN_HIDEREADONLY | OFN_NOCHANGEDIR | OFN_DONTADDTORECENT,
+						filter, GetModalParent());
+		if (fd.DoModal() != IDOK) {
+			return;
+		}
+
+		std::list<CStringW> fns;
+		fd.GetFilePaths(fns);
+		if (!fns.empty()) {
+			m_wndView.LoadLyrics(fns.front());
+		}
+		return;
+	}
 	if (!m_pCAP && !m_pDVS) {
 		AfxMessageBox(ResStr(IDS_MAINFRM_60)+
 					  ResStr(IDS_MAINFRM_61)+
@@ -6944,8 +6986,11 @@ void CMainFrame::OnFileLoadSubtitle()
 
 void CMainFrame::OnUpdateFileLoadSubtitle(CCmdUI *pCmdUI)
 {
-	//pCmdUI->Enable(m_eMediaLoadState == MLS_LOADED && /*m_pCAP &&*/ !m_bAudioOnly);
-	pCmdUI->Enable((m_pCAP || m_pDVS) && !m_bAudioOnly && GetPlaybackMode() != PM_DVD);
+	if (m_bAudioOnly) {
+		pCmdUI->Enable(m_eMediaLoadState == MLS_LOADED && GetPlaybackMode() == PM_FILE);
+	} else {
+		pCmdUI->Enable((m_pCAP || m_pDVS) && !m_bAudioOnly && GetPlaybackMode() != PM_DVD);
+	}
 }
 
 void CMainFrame::OnFileLoadAudio()
@@ -14745,6 +14790,7 @@ void CMainFrame::CloseMediaPrivate()
 
 	OnPlayStop();
 	m_OSD.Stop();
+	m_wndView.ClearLyrics();
 
 	m_pparray.clear();
 	m_ssarray.clear();

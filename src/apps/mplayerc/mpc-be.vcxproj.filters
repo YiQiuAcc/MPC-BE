@@ -408,6 +408,9 @@
     <ClCompile Include="AddCommandDlg.cpp">
       <Filter>Dialogs</Filter>
     </ClCompile>
+    <ClCompile Include="AudioLyrics.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="HistoryFile.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -820,6 +823,9 @@
     </ClInclude>
     <ClInclude Include="AddCommandDlg.h">
       <Filter>Dialogs</Filter>
+    </ClInclude>
+    <ClInclude Include="AudioLyrics.h">
+      <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="HistoryFile.h">
       <Filter>Header Files</Filter>
